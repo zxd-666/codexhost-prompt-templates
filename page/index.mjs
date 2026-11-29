@@ -1,7 +1,9 @@
 import {
-  customTemplates, language, newTemplateId, orderedTemplates, templateKey, templateList, templateTags, watchSettings,
+  language, libraryTags, newTemplateId, orderedTemplates, templateKey, templateList, templateTags, sortTags, userTemplates, watchSettings,
 } from "../shared/library.mjs";
+import { bindTagPicker } from "../shared/tag-picker.mjs";
 import { icon } from "../shared/icons.mjs";
+import { bindTagReorder } from "./tag-reorder.mjs";
 import { bindReorder } from "./reorder.mjs";
 import { keepLineBreaksOnPaste } from "../shared/paste.mjs";
 import { maxWorkbookBytes, readWorkbook, writeWorkbook } from "./xlsx.mjs";
@@ -14,10 +16,11 @@ const copy = {
     search: "搜索模板", searchPlaceholder: "搜索名称、标签或正文", searchKey: "按 / 键搜索",
     presets: "显示内置模板", tagFilters: "按标签筛选", allTags: "全部", builtin: "内置",
     newTitle: "新建模板", editTitle: "编辑模板", name: "名称", tags: "标签", body: "提示词正文",
-    tagHelp: "选填，多个标签用逗号分隔", save: "保存", cancel: "取消", close: "关闭",
+    tagHelp: "选填，可在下拉框中多选，或搜索并新建标签", save: "保存", cancel: "取消", close: "关闭",
     saveHint: "{key} 保存，Esc 取消",
     edit: "编辑「{title}」", remove: "删除「{title}」", move: "调整「{title}」的顺序",
     moveHint: "拖动排序，聚焦后也可以用 ↑ ↓ 键移动",
+    tagMoveHint: "长按拖动排序；聚焦后按 Alt + ← / → 调整", tagOrderSaved: "标签顺序已保存", tagOrderConflict: "标签已在其他端更新，请重新拖动",
     requiredName: "请填写名称", requiredBody: "请填写提示词正文",
     loading: "正在读取模板", loadErrorTitle: "模板没能读出来", loadErrorText: "Host 暂时没有响应，稍后点重试。", retry: "重试",
     emptyTitle: "还没有模板", emptyText: "新建第一条模板，之后在对话输入框左下角就能一键插入。",
@@ -25,7 +28,7 @@ const copy = {
     noResultText: "换个关键词，或者清除筛选再试试。", clearFilters: "清除筛选",
     saved: "已保存", created: "已新建模板", deleted: "已删除「{title}」", undo: "撤销", restored: "已恢复「{title}」",
     orderSaved: "顺序已保存", presetsOn: "已显示内置模板", presetsOff: "已隐藏内置模板",
-    exported: "已导出 {count} 条自定义模板", imported: "已导入 {added} 条，跳过 {skipped} 条", fileName: "提示词模板",
+    exported: "已导出 {count} 条模板", imported: "已导入 {added} 条，跳过 {skipped} 条", fileName: "提示词模板",
     writeError: "保存失败，请检查 Host 连接后重试", orderConflict: "列表已在其他端更新，请重新拖动",
     removeConflict: "这条模板已在其他端修改，列表已刷新，请核对后再删除",
     restoreError: "没能恢复，这条模板可能已在其他端重新创建",
@@ -41,10 +44,11 @@ const copy = {
     search: "Search templates", searchPlaceholder: "Search names, tags, or text", searchKey: "Press / to search",
     presets: "Show built-in templates", tagFilters: "Filter by tag", allTags: "All", builtin: "Built-in",
     newTitle: "New template", editTitle: "Edit template", name: "Name", tags: "Tags", body: "Prompt text",
-    tagHelp: "Optional. Separate multiple tags with commas.", save: "Save", cancel: "Cancel", close: "Close",
+    tagHelp: "Optional. Select multiple tags, or search and create a new tag.", save: "Save", cancel: "Cancel", close: "Close",
     saveHint: "{key} to save, Esc to cancel",
     edit: "Edit “{title}”", remove: "Delete “{title}”", move: "Reorder “{title}”",
     moveHint: "Drag to reorder, or focus and use the ↑ ↓ keys",
+    tagMoveHint: "Hold and drag to reorder; focus and press Alt + ← / → to move", tagOrderSaved: "Tag order saved", tagOrderConflict: "Tags changed elsewhere. Drag again",
     requiredName: "Enter a name", requiredBody: "Enter the prompt text",
     loading: "Loading templates", loadErrorTitle: "Templates did not load", loadErrorText: "The Host is not responding. Try again in a moment.", retry: "Retry",
     emptyTitle: "No templates yet", emptyText: "Create your first template, then insert it from the bottom-left of the chat composer.",
@@ -52,7 +56,7 @@ const copy = {
     noResultText: "Try another keyword, or clear the filters.", clearFilters: "Clear filters",
     saved: "Saved", created: "Template created", deleted: "Deleted “{title}”", undo: "Undo", restored: "Restored “{title}”",
     orderSaved: "Order saved", presetsOn: "Built-in templates shown", presetsOff: "Built-in templates hidden",
-    exported: "Exported {count} custom templates", imported: "Imported {added}, skipped {skipped}", fileName: "prompt-templates",
+    exported: "Exported {count} templates", imported: "Imported {added}, skipped {skipped}", fileName: "prompt-templates",
     writeError: "Could not save. Check the Host connection and try again", orderConflict: "The list changed elsewhere. Move the template again",
     removeConflict: "This template changed elsewhere. The list is refreshed, so review it before deleting",
     restoreError: "Could not restore. The template may have been recreated elsewhere",
@@ -211,12 +215,15 @@ export function mount(root, api) {
   const dialog = find(".pt-dialog");
   const form = dialog.querySelector("form");
   const field = (name) => form.elements.namedItem(name);
+  const renderTagChoices = bindTagPicker(field("tags"), listen,
+    () => settings ? templateList(settings, api.locale) : [], () => api.locale, () => settings?.tagOrder);
   const saveButton = find("[data-save]");
   const conflict = find(".pt-conflict");
   const resolve = find("[data-resolve]");
   const toast = find(".pt-toast");
   const toastAction = toast.querySelector(".pt-toast-action");
   const cancelReorder = bindReorder(list, events.signal, moveTemplate);
+  const cancelTagReorder = bindTagReorder(chips, events.signal, moveTags, () => Boolean(settings) && !writing);
 
   // ---------- Toast ----------
   let toastRun;
@@ -258,7 +265,11 @@ export function mount(root, api) {
     control.type = "button";
     control.className = className;
     control.dataset.templateTag = key;
-    control.title = label;
+    control.title = className === "pt-chip" && key ? `${label} · ${t("tagMoveHint")}` : label;
+    if (className === "pt-chip" && key) {
+      control.setAttribute("aria-keyshortcuts", "Alt+ArrowLeft Alt+ArrowRight");
+      control.setAttribute("aria-description", t("tagMoveHint"));
+    }
     control.setAttribute("aria-pressed", String(key === activeTag));
     if (className === "pt-tag") {
       const text = doc.createElement("span");
@@ -271,17 +282,15 @@ export function mount(root, api) {
   }
 
   function renderChips() {
-    const tags = new Map();
-    for (const template of settings ? templateList(settings, api.locale) : []) {
-      for (const { key, label } of templateTags(template.tags)) if (!tags.has(key)) tags.set(key, label);
-    }
+    cancelTagReorder();
+    const sorted = settings ? libraryTags(settings, api.locale) : [];
+    const tags = new Map(sorted.map(({ key, label }) => [key, label]));
     if (!tags.has(activeTag)) activeTag = "";
     const focused = chips.querySelector("button:focus")?.dataset.templateTag;
     chips.hidden = !tags.size;
     chips.setAttribute("aria-label", t("tagFilters"));
-    const sorted = [...tags].sort((a, b) => a[1].localeCompare(b[1], lang()));
     const controls = tags.size
-      ? [tagButton("pt-chip", "", t("allTags")), ...sorted.map(([key, label]) => tagButton("pt-chip", key, label))]
+      ? [tagButton("pt-chip", "", t("allTags")), ...sorted.map(({ key, label }) => tagButton("pt-chip", key, label))]
       : [];
     chips.replaceChildren(...controls);
     if (focused !== undefined) (controls.find((control) => control.dataset.templateTag === focused) ?? controls[0])?.focus();
@@ -328,7 +337,7 @@ export function mount(root, api) {
       head.append(builtin);
     }
     text.append(head);
-    const tags = templateTags(template.tags);
+    const tags = sortTags(templateTags(template.tags), settings?.tagOrder, api.locale);
     if (tags.length) {
       const meta = doc.createElement("div");
       meta.className = "pt-card-tags";
@@ -341,16 +350,14 @@ export function mount(root, api) {
     text.append(preview);
     row.append(handle, text);
 
-    if (!template.preset) {
-      const actions = doc.createElement("div");
-      actions.className = "pt-card-actions";
-      const edit = iconButton("pencil", t("edit", { title: template.title }));
-      edit.dataset.edit = "";
-      const remove = iconButton("trash", t("remove", { title: template.title }), "pt-icon-btn--danger");
-      remove.dataset.remove = "";
-      actions.append(edit, remove);
-      row.append(actions);
-    }
+    const actions = doc.createElement("div");
+    actions.className = "pt-card-actions";
+    const edit = iconButton("pencil", t("edit", { title: template.title }));
+    edit.dataset.edit = "";
+    const remove = iconButton("trash", t("remove", { title: template.title }), "pt-icon-btn--danger");
+    remove.dataset.remove = "";
+    actions.append(edit, remove);
+    row.append(actions);
     return row;
   }
 
@@ -423,6 +430,7 @@ export function mount(root, api) {
     close.setAttribute("aria-label", t("close"));
     find(".pt-dialog-title").textContent = t(editing ? "editTitle" : "newTitle");
     find(".pt-dialog-hint").textContent = t("saveHint", { key: mac ? "⌘ Enter" : "Ctrl + Enter" });
+    renderTagChoices();
     renderChips();
     renderList();
   }
@@ -434,7 +442,7 @@ export function mount(root, api) {
     writing = true;
     renderList();
     try {
-      const result = await api.backend.invoke("changeLibrary", change);
+      const result = await api.backend.invoke("changeLibrary", { ...change, locale: api.locale });
       if (result) settings = await api.storage.get().catch(() => settings);
       return result;
     } catch {
@@ -477,6 +485,13 @@ export function mount(root, api) {
     if (api.signal.aborted || result === undefined) return;
     showToast(t(result ? "orderSaved" : "orderConflict"), result ? "success" : "error");
     if (keyboard) focusRow(move.fromId, "[data-reorder-handle]:enabled");
+  }
+
+  async function moveTags(move, keyboard) {
+    const result = await write({ action: "reorderTags", ...move });
+    if (api.signal.aborted || result === undefined) return;
+    showToast(t(result ? "tagOrderSaved" : "tagOrderConflict"), result ? "success" : "error");
+    if (keyboard) chips.querySelector(`[data-template-tag="${CSS.escape(move.fromKey)}"]`)?.focus();
   }
 
   async function togglePresets() {
@@ -537,6 +552,7 @@ export function mount(root, api) {
 
   function closeDialog() {
     if (writing || !dialog.open) return;
+    renderTagChoices.close();
     dialog.close();
     // The opener may have been re-rendered while the dialog was open; fall back to the same row's edit button.
     const fallback = returnFocus?.matches("[data-edit]") && returnFocus.closest("li")?.dataset.templateId;
@@ -560,7 +576,7 @@ export function mount(root, api) {
     saveButton.removeAttribute("aria-busy");
     if (api.signal.aborted || result === undefined) return;
     if (!result) {
-      const latest = previous && customTemplates(settings).find(({ id }) => id === previous.id);
+      const latest = previous && orderedTemplates(settings, api.locale).find(({ id }) => id === previous.id);
       setConflict(previous && !latest ? "deleted" : "changed");
       saveButton.focus();
       return;
@@ -573,7 +589,7 @@ export function mount(root, api) {
     if (conflict.dataset.kind === "deleted") {
       editing = undefined;
     } else {
-      editing = customTemplates(settings).find(({ id }) => id === editing?.id);
+      editing = orderedTemplates(settings, api.locale).find(({ id }) => id === editing?.id);
       fill(editing);
     }
     setConflict(undefined);
@@ -604,7 +620,7 @@ export function mount(root, api) {
 
   // ---------- Export and import ----------
   function exportTemplates() {
-    const templates = orderedTemplates(settings, api.locale).filter(({ preset }) => !preset);
+    const templates = userTemplates(settings, api.locale);
     const workbook = writeWorkbook({
       sheetName: t("title"),
       header: [t("name"), t("tags"), t("body")],
@@ -631,7 +647,7 @@ export function mount(root, api) {
     render();
     let result;
     try {
-      result = file.size > maxWorkbookBytes ? "importTooLarge" : importedTemplates(await readWorkbook(file), customTemplates(settings));
+      result = file.size > maxWorkbookBytes ? "importTooLarge" : importedTemplates(await readWorkbook(file), userTemplates(settings, api.locale));
     } catch {
       result = "importReadError";
     }

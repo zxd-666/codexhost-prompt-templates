@@ -75,11 +75,31 @@ export function templateKey({ title, tags, body }) {
   return JSON.stringify([title.trim(), tags.trim(), body.replace(/\r\n?/g, "\n").trim()]);
 }
 
+// Stable preset IDs keep user edits and deletions independent of shipped text.
+export const isPresetId = (id) => typeof id === "string" && /^preset:[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id) && id.length <= 100;
+
+export function presetChanges(settings) {
+  if (!Array.isArray(settings.presetChanges)) return [];
+  return settings.presetChanges.filter((item) => item && isPresetId(item.id) &&
+    typeof item.title === "string" && typeof item.tags === "string" && typeof item.body === "string");
+}
+
 export function orderedTemplates(settings, locale) {
-  const builtIns = presets.map((item) => {
+  const changes = new Map(presetChanges(settings).map((item) => [item.id, item]));
+  const builtIns = [];
+  for (const item of presets) {
+    const id = `preset:${item.id}`;
+    const change = changes.get(id);
+    changes.delete(id);
+    if (change?.deleted === true) continue;
     const [title, tags, body] = item[language(locale)];
-    return { id: `preset:${item.id}`, title, tags, body, preset: true };
-  });
+    builtIns.push(change ? { id, title: change.title, tags: change.tags, body: change.body, preset: true, modified: true }
+      : { id, title, tags, body, preset: true });
+  }
+  // Keep edited presets even if a later package stops shipping their defaults.
+  for (const { id, title, tags, body, deleted } of changes.values()) {
+    if (deleted !== true) builtIns.push({ id, title, tags, body, preset: true, modified: true });
+  }
   const templates = [...customTemplates(settings), ...builtIns];
   if (!Array.isArray(settings.templateOrder)) return templates;
 
@@ -95,6 +115,11 @@ export function orderedTemplates(settings, locale) {
   return [...ordered, ...remaining.values()];
 }
 
+// Excel backups include every saved user template, including edited presets.
+export function userTemplates(settings, locale) {
+  return orderedTemplates(settings, locale).filter(({ preset, modified }) => !preset || modified);
+}
+
 export function templateTags(value) {
   const tags = new Map();
   for (const part of value.split(/[,，、;；·\r\n]+/u)) {
@@ -104,6 +129,29 @@ export function templateTags(value) {
     if (!tags.has(key)) tags.set(key, { key, label });
   }
   return [...tags.values()];
+}
+
+export const isTagKey = (key) => typeof key === "string" && key.length > 0 && key.length <= 180 &&
+  key === key.trim().toLowerCase().normalize("NFC") && !/[,，、;；·\r\n]/u.test(key);
+
+export function tagOrderKeys(value) {
+  return Array.isArray(value) ? [...new Set(value.slice(0, 10000).filter(isTagKey))] : [];
+}
+
+// Saved ranks also apply to subsets (card tags, selected tags and search results).
+export function sortTags(tags, order, locale) {
+  const ranks = new Map(tagOrderKeys(order).map((key, index) => [key, index]));
+  return [...tags].sort((a, b) => (ranks.get(a.key) ?? Infinity) - (ranks.get(b.key) ?? Infinity) ||
+    a.label.localeCompare(b.label, language(locale)));
+}
+
+export function libraryTags(settings, locale, includeHidden = false) {
+  const tags = new Map();
+  const templates = includeHidden ? orderedTemplates(settings, locale) : templateList(settings, locale);
+  for (const template of templates) {
+    for (const tag of templateTags(template.tags)) if (!tags.has(tag.key)) tags.set(tag.key, tag);
+  }
+  return sortTags([...tags.values()], settings.tagOrder, locale);
 }
 
 export function templateList(settings, locale, query = "", tag = "") {

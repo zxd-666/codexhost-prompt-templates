@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 1024 1024" role="img" aria-label="提示词模板">
+  <!-- Document glyph from shared/icons.mjs: Lucide, ISC license. -->
+  <title>提示词模板</title>
+  <desc>张张设计规范浅色配色，Lucide 风格文档图标。</desc>
+  <style>
+    svg { --bg-page: #F5F9EF; --surface: #FFFFFF; --green-soft: #E3EFD3; --line: #DCE7D3; --brand: #1F6B14; }
+  </style>
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="var(--bg-page)" stroke="var(--line)" stroke-width="8"/>
+  <g transform="translate(152 152) scale(30)" stroke="var(--brand)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" fill="var(--surface)"/>
+    <path d="M14 2v4a2 2 0 0 0 2 2h4Z" fill="var(--green-soft)" stroke="none"/>
+    <path d="M14 2v4a2 2 0 0 0 2 2h4M8 9h2M8 13h8M8 17h8" fill="none"/>
+  </g>
+</svg>

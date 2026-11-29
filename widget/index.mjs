@@ -1,6 +1,7 @@
-import { language, newTemplateId, templateList, templateTags, watchSettings } from "../shared/library.mjs";
+import { language, libraryTags, newTemplateId, templateList, watchSettings } from "../shared/library.mjs";
 import { findComposer, insertTemplate, selectionIn, submitTemplate } from "./composer.mjs";
 import { keepLineBreaksOnPaste } from "../shared/paste.mjs";
+import { bindTagPicker } from "../shared/tag-picker.mjs";
 import { icon } from "../shared/icons.mjs";
 
 const copy = {
@@ -9,10 +10,10 @@ const copy = {
     emptyLibrary: "还没有模板，点 ＋ 新建第一条", loading: "正在读取模板…",
     allTags: "全部", tagFilters: "按标签筛选",
     loadError: "模板没能读出来，请关闭弹窗后重新打开。", insertError: "插入失败，请点一下输入框后再试。",
-    create: "新建模板", name: "名称", tags: "标签（可选）", body: "提示词正文", tagsHint: "多个标签用逗号分隔",
+    create: "新建模板", name: "名称", tags: "标签（可选）", body: "提示词正文",
     save: "保存", cancel: "取消", created: "已新建模板",
     required: "请填写名称和正文。", saveError: "保存失败，请检查 Host 连接后重试。",
-    edit: "编辑模板", insert: "插入输入框", send: "直接发送", copy: "另存内置模板", saveCopy: "另存为模板",
+    edit: "编辑模板", insert: "插入输入框", send: "直接发送",
     updated: "已保存模板", editConflict: "这条模板已在其他端修改，请重新打开后再编辑。",
     draftPresent: "输入框里有草稿或附件，请先处理再直接发送。",
     sendBusy: "对话正在生成，请稍后直接发送。", sendFallback: "请检查输入框内容，再使用发送按钮。",
@@ -22,10 +23,10 @@ const copy = {
     emptyLibrary: "No templates yet. Use + to create one.", loading: "Loading templates…",
     allTags: "All", tagFilters: "Filter by tag",
     loadError: "Templates did not load. Close this menu and open it again.", insertError: "Could not insert. Click the composer and try again.",
-    create: "New template", name: "Name", tags: "Tags (optional)", body: "Prompt text", tagsHint: "Separate multiple tags with commas",
+    create: "New template", name: "Name", tags: "Tags (optional)", body: "Prompt text",
     save: "Save", cancel: "Cancel", created: "Template created",
     required: "Enter a name and prompt text.", saveError: "Could not save. Check the Host connection and try again.",
-    edit: "Edit template", insert: "Insert into composer", send: "Send directly", copy: "Copy built-in template", saveCopy: "Save as template",
+    edit: "Edit template", insert: "Insert into composer", send: "Send directly",
     updated: "Template saved", editConflict: "This template changed elsewhere. Reopen it before editing.",
     draftPresent: "Finish or clear the current draft and attachments before sending directly.",
     sendBusy: "The chat is generating a response. Try again shortly.", sendFallback: "Review the composer before using its Send button.",
@@ -54,7 +55,7 @@ export function mount(root, api) {
       <form id="pt-create" class="pt-create" hidden>
         <h2></h2>
         <label><span data-copy="name"></span><input name="title" maxlength="100" required></label>
-        <label><span data-copy="tags"></span><input name="tags" maxlength="180"></label>
+        <div class="pt-tag-field"><label for="pt-widget-tags" data-copy="tags"></label><input id="pt-widget-tags" name="tags" maxlength="180" autocomplete="off"></div>
         <label><span data-copy="body"></span><textarea name="body" rows="3" maxlength="20000" required></textarea></label>
         <p class="pt-form-message" role="status"></p>
         <div class="pt-form-actions">
@@ -73,6 +74,8 @@ export function mount(root, api) {
   const results = root.querySelector("ul");
   const form = root.querySelector(".pt-create");
   const field = (name) => form.elements.namedItem(name);
+  const renderTagChoices = bindTagPicker(field("tags"), listen,
+    () => settings ? templateList(settings, api.locale) : [], () => api.locale, () => settings?.tagOrder);
   const save = form.querySelector('[type="submit"]');
   const saveLabel = save.querySelector("span");
   const formMessage = form.querySelector(".pt-form-message");
@@ -114,6 +117,7 @@ export function mount(root, api) {
 
   function closeMenu() {
     if (!open) return;
+    renderTagChoices.close();
     open = false;
     formOpen = false;
     menu.hidePopover();
@@ -199,16 +203,11 @@ export function mount(root, api) {
 
   // The tag row lists every tag in the visible library, so it stays stable while the user types a search.
   function renderTags() {
-    const tags = new Map();
-    for (const template of settings ? templateList(settings, api.locale) : []) {
-      for (const { key, label } of templateTags(template.tags)) {
-        if (!tags.has(key)) tags.set(key, label);
-      }
-    }
+    const sorted = settings ? libraryTags(settings, api.locale) : [];
+    const tags = new Map(sorted.map(({ key, label }) => [key, label]));
     if (!tags.has(activeTag)) activeTag = "";
     const focused = tagRow.querySelector("button:focus")?.dataset.tag;
-    const sorted = [...tags].sort((a, b) => a[1].localeCompare(b[1], language(api.locale)));
-    const controls = tags.size ? [tagButton("", t("allTags")), ...sorted.map(([key, label]) => tagButton(key, label))] : [];
+    const controls = tags.size ? [tagButton("", t("allTags")), ...sorted.map(({ key, label }) => tagButton(key, label))] : [];
     tagRow.hidden = !tags.size;
     tagRow.setAttribute("aria-label", t("tagFilters"));
     tagRow.replaceChildren(...controls);
@@ -224,12 +223,12 @@ export function mount(root, api) {
     add.title = t("create");
     add.setAttribute("aria-label", t("create"));
     add.disabled = saving || sending;
-    field("tags").placeholder = t("tagsHint");
-    formTitle.textContent = t(editing?.preset ? "copy" : editing ? "edit" : "create");
+    formTitle.textContent = t(editing ? "edit" : "create");
     for (const element of formCopy) element.textContent = t(element.dataset.copy);
     for (const control of form.elements) control.disabled = saving;
+    renderTagChoices();
     // While saving, the button keeps its label and shows a spinner.
-    saveLabel.textContent = t(editing?.preset ? "saveCopy" : "save");
+    saveLabel.textContent = t("save");
     save.setAttribute("aria-busy", String(saving));
     menu.dataset.scheme = api.colorScheme === "dark" ? "dark" : "light";
     formMessage.textContent = formError ? t(formError) : "";
@@ -266,6 +265,7 @@ export function mount(root, api) {
   }
 
   function openEditor(template) {
+    renderTagChoices.close();
     if (template || editing) {
       form.reset();
       pendingTemplate = undefined;
@@ -283,6 +283,7 @@ export function mount(root, api) {
   }
 
   function returnToPicker(focus) {
+    renderTagChoices.close();
     form.reset();
     pendingTemplate = undefined;
     formOpen = false;
@@ -306,7 +307,7 @@ export function mount(root, api) {
     }
 
     saving = true;
-    const previous = editing?.preset ? undefined : editing;
+    const previous = editing;
     formError = "";
     render();
     let saved = false;
@@ -315,7 +316,7 @@ export function mount(root, api) {
         pendingTemplate = { id: previous?.id ?? newTemplateId(), title, tags, body };
       }
       saved = await api.backend.invoke("changeLibrary", {
-        action: "save", template: pendingTemplate, ...(previous && { previous }),
+        action: "save", locale: api.locale, template: pendingTemplate, ...(previous && { previous }),
       });
       if (saved) settings = await api.storage.get().catch(() => settings);
       else formError = previous ? "editConflict" : "saveError";
