@@ -7,12 +7,16 @@ import { bindTagReorder } from "./tag-reorder.mjs";
 import { bindReorder } from "./reorder.mjs";
 import { keepLineBreaksOnPaste } from "../shared/paste.mjs";
 import { maxWorkbookBytes, readWorkbook, writeWorkbook } from "./xlsx.mjs";
+import { pickerShortcut, shortcutFromEvent, shortcutLabel, templateNumbers, validPickerShortcut } from "../shared/shortcuts.mjs";
 
 // Copy follows 张张设计规范: buttons start with a verb, errors say what happened and what to do next,
 // toasts are one sentence without a full stop, and empty states invite rather than apologize.
 const copy = {
   zh: {
-    title: "提示词模板", new: "新建模板", export: "导出 Excel", import: "导入 Excel",
+    title: "提示词模板", new: "新建模板", export: "导出 Excel", import: "导入 Excel", settings: "设置",
+    shortcut: "打开“选择提示词”的快捷键", shortcutHelp: "在会话页面按下此快捷键，直接打开选择提示词弹窗。",
+    shortcutRecord: "修改快捷键", shortcutRecording: "请按下新的快捷键", shortcutSave: "保存快捷键", shortcutSaved: "快捷键已保存",
+    shortcutInvalid: "请使用 Control、Alt 或 Command 组合字母、数字或 F1–F12", shortcutCancel: "取消录制",
     search: "搜索模板", searchPlaceholder: "搜索名称、标签或正文", searchKey: "按 / 键搜索",
     presets: "显示内置模板", tagFilters: "按标签筛选", allTags: "全部", builtin: "内置",
     newTitle: "新建模板", editTitle: "编辑模板", name: "名称", tags: "标签", body: "提示词正文",
@@ -40,7 +44,10 @@ const copy = {
     importTooLarge: "文件超过 10 MB，请拆分后再导入",
   },
   en: {
-    title: "Prompt templates", new: "New template", export: "Export Excel", import: "Import Excel",
+    title: "Prompt templates", new: "New template", export: "Export Excel", import: "Import Excel", settings: "Settings",
+    shortcut: "Shortcut to open Prompt templates", shortcutHelp: "Press this shortcut on a chat page to open the prompt picker.",
+    shortcutRecord: "Change shortcut", shortcutRecording: "Press a new shortcut", shortcutSave: "Save shortcut", shortcutSaved: "Shortcut saved",
+    shortcutInvalid: "Use Control, Alt, or Command with a letter, number, or F1–F12", shortcutCancel: "Cancel recording",
     search: "Search templates", searchPlaceholder: "Search names, tags, or text", searchKey: "Press / to search",
     presets: "Show built-in templates", tagFilters: "Filter by tag", allTags: "All", builtin: "Built-in",
     newTitle: "New template", editTitle: "Edit template", name: "Name", tags: "Tags", body: "Prompt text",
@@ -120,6 +127,7 @@ export function mount(root, api) {
   let returnFocus;
   let attempted = false;
   let toastTimer = 0;
+  let recordedShortcut = "";
   const lang = () => language(api.locale);
   const format = (value) => typeof value === "number" ? value.toLocaleString(lang() === "zh" ? "zh-CN" : "en") : value;
   const t = (key, values = {}) => copy[lang()][key].replace(/\{(\w+)\}/g, (match, name) => format(values[name]) ?? match);
@@ -132,6 +140,7 @@ export function mount(root, api) {
       <header class="pt-head">
         <h1 class="pt-title"></h1>
         <div class="pt-head-actions">
+          <button class="pt-icon-btn pt-settings-trigger" type="button" data-settings>${icon("settings")}</button>
           <button class="pt-btn pt-btn--secondary" type="button" data-export>${icon("download")}<span data-copy="export"></span></button>
           <button class="pt-btn pt-btn--secondary" type="button" data-import>${icon("upload")}<span data-copy="import"></span></button>
           <button class="pt-btn pt-btn--primary" type="button" data-new>${icon("plus")}<span data-copy="new"></span></button>
@@ -140,7 +149,6 @@ export function mount(root, api) {
       </header>
       <div class="pt-filters">
         <label class="pt-search">${icon("search")}<input class="pt-input" type="search" autocomplete="off" aria-keyshortcuts="/" data-search><kbd class="pt-kbd" aria-hidden="true">/</kbd></label>
-        <button class="pt-switch-row" type="button" role="switch" data-presets><span class="pt-switch" aria-hidden="true"></span><span data-copy="presets"></span></button>
       </div>
       <div class="pt-chips" role="group" hidden></div>
       <div class="pt-results">
@@ -192,6 +200,22 @@ export function mount(root, api) {
         </div>
       </form>
     </dialog>
+    <dialog class="pt-dialog pt-settings-dialog" aria-labelledby="pt-settings-title">
+      <div class="pt-dialog-head">
+        <h2 class="pt-dialog-title" id="pt-settings-title" data-copy="settings"></h2>
+        <button class="pt-icon-btn" type="button" data-settings-close>${icon("x")}</button>
+      </div>
+      <div class="pt-dialog-body">
+        <button class="pt-switch-row" type="button" role="switch" data-presets><span class="pt-switch" aria-hidden="true"></span><span data-copy="presets"></span></button>
+        <div class="pt-shortcut-field">
+          <span class="pt-label" id="pt-shortcut-label" data-copy="shortcut"></span>
+          <button class="pt-shortcut" type="button" data-shortcut aria-labelledby="pt-shortcut-label pt-shortcut-value"><kbd id="pt-shortcut-value"></kbd></button>
+          <p class="pt-help" data-copy="shortcutHelp"></p>
+          <p class="pt-field-error" data-shortcut-error role="alert"></p>
+          <button class="pt-btn pt-btn--primary pt-btn--sm" type="button" data-shortcut-save hidden data-copy="shortcutSave"></button>
+        </div>
+      </div>
+    </dialog>
     <div class="pt-toast" popover="manual" role="status">
       <span class="pt-toast-icon"></span><span class="pt-toast-text"></span>
       <button class="pt-toast-action" type="button" hidden></button>
@@ -203,8 +227,13 @@ export function mount(root, api) {
   const exportButton = find("[data-export]");
   const importButton = find("[data-import]");
   const importFile = find("[data-import-file]");
+  const settingsButton = find("[data-settings]");
+  const settingsDialog = find(".pt-settings-dialog");
   const search = find("[data-search]");
   const presets = find("[data-presets]");
+  const shortcut = find("[data-shortcut]");
+  const shortcutSave = find("[data-shortcut-save]");
+  const shortcutError = find("[data-shortcut-error]");
   const chips = find(".pt-chips");
   const results = find(".pt-results");
   const skeleton = find(".pt-skeleton");
@@ -325,11 +354,15 @@ export function mount(root, api) {
     text.className = "pt-card-main";
     const head = doc.createElement("div");
     head.className = "pt-card-head";
+    const number = doc.createElement("span");
+    number.className = "pt-card-number";
+    number.textContent = templateNumbers(settings, api.locale, orderedTemplates).get(template.id);
+    number.setAttribute("aria-label", String(number.textContent));
     const title = doc.createElement("h2");
     title.className = "pt-card-title";
     title.textContent = template.title;
     title.title = template.title;
-    head.append(title);
+    head.append(number, title);
     if (template.preset) {
       const builtin = doc.createElement("span");
       builtin.className = "pt-tag pt-tag--static";
@@ -425,6 +458,19 @@ export function mount(root, api) {
     importButton.querySelector(".pt-svg").outerHTML = icon(reading ? "loader" : "upload");
     presets.disabled = !ready;
     if (presets.dataset.pending === undefined) presets.setAttribute("aria-checked", String(settings?.showPresets !== false));
+    settingsButton.title = t("settings");
+    settingsButton.setAttribute("aria-label", t("settings"));
+    const settingsClose = find("[data-settings-close]");
+    settingsClose.title = t("close");
+    settingsClose.setAttribute("aria-label", t("close"));
+    const currentShortcut = recordedShortcut || pickerShortcut(settings);
+    find("#pt-shortcut-value").textContent = shortcutLabel(currentShortcut, mac, lang());
+    shortcut.title = recordedShortcut ? t("shortcutRecording") : t("shortcutRecord");
+    shortcut.setAttribute("aria-label", `${t("shortcut")}: ${find("#pt-shortcut-value").textContent}`);
+    shortcut.setAttribute("aria-keyshortcuts", currentShortcut);
+    shortcut.dataset.recording = String(Boolean(recordedShortcut));
+    shortcutSave.hidden = !recordedShortcut;
+    shortcutSave.disabled = writing;
     const close = find("[data-close]");
     close.title = t("close");
     close.setAttribute("aria-label", t("close"));
@@ -504,6 +550,36 @@ export function mount(root, api) {
     if (api.signal.aborted) return;
     render();
     if (result) showToast(t(next ? "presetsOn" : "presetsOff"));
+  }
+
+  function resetShortcut() {
+    recordedShortcut = "";
+    shortcutError.textContent = "";
+  }
+
+  function openSettings() {
+    resetShortcut();
+    render();
+    settingsDialog.showModal();
+    presets.focus();
+  }
+
+  function closeSettings() {
+    if (settingsDialog.open) settingsDialog.close();
+    resetShortcut();
+    render();
+    settingsButton.focus();
+  }
+
+  async function saveShortcut() {
+    if (!recordedShortcut || writing) return;
+    const next = recordedShortcut;
+    const result = await write({ action: "shortcut", pickerShortcut: next });
+    if (api.signal.aborted || result === undefined) return;
+    resetShortcut();
+    render();
+    showToast(t("shortcutSaved"));
+    shortcut.focus();
   }
 
   // ---------- Dialog ----------
@@ -617,6 +693,30 @@ export function mount(root, api) {
   listen(find("[data-close]"), "click", closeDialog);
   listen(find("[data-cancel]"), "click", closeDialog);
   keepLineBreaksOnPaste(field("body"), listen);
+  listen(settingsButton, "click", openSettings);
+  listen(find("[data-settings-close]"), "click", closeSettings);
+  listen(settingsDialog, "cancel", (event) => { event.preventDefault(); closeSettings(); });
+  listen(shortcut, "keydown", (event) => {
+    if (event.key === "Escape" || event.isComposing || event.repeat) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const next = shortcutFromEvent(event);
+    if (!next || !validPickerShortcut(next)) {
+      shortcutError.textContent = t("shortcutInvalid");
+      return;
+    }
+    recordedShortcut = next;
+    shortcutError.textContent = "";
+    render();
+    shortcut.focus();
+  });
+  listen(shortcut, "click", () => {
+    shortcutError.textContent = "";
+    recordedShortcut = pickerShortcut(settings);
+    render();
+    shortcut.focus();
+  });
+  listen(shortcutSave, "click", () => void saveShortcut());
 
   // ---------- Export and import ----------
   function exportTemplates() {
@@ -706,7 +806,7 @@ export function mount(root, api) {
   // Single-key shortcuts only fire while focus is inside this page and never from a text field.
   listen(main, "keydown", (event) => {
     if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-    if (dialog.open || editable(event.composedPath()[0])) return;
+    if (dialog.open || settingsDialog.open || editable(event.composedPath()[0])) return;
     event.preventDefault();
     search.focus();
     search.select();
@@ -744,6 +844,7 @@ export function mount(root, api) {
     win.clearTimeout(skeletonTimer);
     hideToast();
     if (dialog.open) dialog.close();
+    if (settingsDialog.open) settingsDialog.close();
     stopSettings();
     stopLocale();
     main.remove();

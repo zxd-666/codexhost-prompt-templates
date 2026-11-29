@@ -334,6 +334,18 @@ button.pt-tag[aria-pressed="true"] { background: var(--green-soft); border-color
 .pt-card:hover { box-shadow: var(--shadow-hover); }
 .pt-card-main { flex: 1; min-width: 0; padding-top: 5px; }
 .pt-card-head { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; }
+.pt-card-number {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--ink-3);
+  font: 500 12px/20px var(--font-mono);
+}
 .pt-card-title {
   min-width: 0;
   margin: 0;
@@ -458,6 +470,23 @@ button.pt-tag[aria-pressed="true"] { background: var(--green-soft); border-color
 .pt-dialog[open] { display: flex; flex-direction: column; animation: pt-fade var(--dur-base) var(--ease); }
 .pt-dialog::backdrop { background: var(--overlay); }
 .pt-dialog > form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.pt-settings-dialog { width: min(440px, calc(100vw - 2 * var(--sp-4))); }
+.pt-settings-dialog .pt-dialog-body { gap: var(--sp-5); }
+.pt-settings-dialog .pt-switch-row { align-self: flex-start; margin-left: calc(-1 * var(--sp-2)); }
+.pt-shortcut-field { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.pt-shortcut {
+  min-height: var(--pt-hit);
+  min-width: 144px;
+  padding: 6px var(--sp-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-ctl);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: start;
+}
+.pt-shortcut:hover, .pt-shortcut:focus, .pt-shortcut[data-recording="true"] { border-color: var(--brand); }
+.pt-shortcut kbd { font: 500 14px/22px var(--font-mono); }
 .pt-dialog-head {
   display: flex;
   align-items: center;

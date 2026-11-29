@@ -86,6 +86,7 @@
   outline-offset: -2px;
 }
 .pt-message, .pt-form-message { color: var(--cx-page-text-muted, GrayText); margin: 10px 4px 2px; }
+.pt-number-status { margin: 7px 4px 0; color: var(--cx-page-accent, Highlight); font-size: 12px; }
 .pt-tag-row {
   display: flex;
   gap: 4px;
@@ -189,6 +190,9 @@
   cursor: pointer;
 }
 .pt-result-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   flex: 1;
   min-width: 0;
   min-height: 34px;
@@ -198,6 +202,8 @@
   white-space: nowrap;
   text-align: start;
 }
+.pt-result-number { flex: none; min-width: 18px; color: var(--cx-page-text-muted, GrayText); font: 12px/1.45 ui-monospace, monospace; text-align: end; }
+.pt-result-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pt-results .pt-result-action {
   flex: none;
   display: grid;

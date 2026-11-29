@@ -1,8 +1,9 @@
-import { language, libraryTags, newTemplateId, templateList, watchSettings } from "../shared/library.mjs";
+import { language, libraryTags, newTemplateId, orderedTemplates, templateList, watchSettings } from "../shared/library.mjs";
 import { findComposer, insertTemplate, selectionIn, submitTemplate } from "./composer.mjs";
 import { keepLineBreaksOnPaste } from "../shared/paste.mjs";
 import { bindTagPicker } from "../shared/tag-picker.mjs";
 import { icon } from "../shared/icons.mjs";
+import { appendNumber, matchesShortcut, numberMergeMs, pickerShortcut, shortcutLabel, templateNumbers } from "../shared/shortcuts.mjs";
 
 const copy = {
   zh: {
@@ -17,6 +18,8 @@ const copy = {
     updated: "已保存模板", editConflict: "这条模板已在其他端修改，请重新打开后再编辑。",
     draftPresent: "输入框里有草稿或附件，请先处理再直接发送。",
     sendBusy: "对话正在生成，请稍后直接发送。", sendFallback: "请检查输入框内容，再使用发送按钮。",
+    numberHint: "输入序号后按回车直接发送；相邻数字在 5 秒内会合并", numberPending: "已输入 {digits}，按回车直接发送",
+    numberMissing: "当前列表没有第 {number} 条提示词",
   },
   en: {
     label: "Prompt templates", search: "Search prompts", empty: "Nothing matches “{query}”. Try another keyword.", emptyTag: "No templates with this tag",
@@ -30,6 +33,8 @@ const copy = {
     updated: "Template saved", editConflict: "This template changed elsewhere. Reopen it before editing.",
     draftPresent: "Finish or clear the current draft and attachments before sending directly.",
     sendBusy: "The chat is generating a response. Try again shortly.", sendFallback: "Review the composer before using its Send button.",
+    numberHint: "Enter a number and press Return to send. Digits less than 5 seconds apart combine", numberPending: "{digits} entered. Press Return to send directly",
+    numberMissing: "The current list has no prompt number {number}",
   },
 };
 
@@ -49,6 +54,7 @@ export function mount(root, api) {
           <button class="pt-new" type="button" aria-controls="pt-create">${icon("plus")}</button>
         </div>
         <div class="pt-tag-row" role="group" hidden></div>
+        <p class="pt-number-status" role="status" hidden></p>
         <p class="pt-message" role="status"></p>
         <ul class="pt-results"></ul>
       </div>
@@ -71,6 +77,7 @@ export function mount(root, api) {
   const search = root.querySelector('input[type="search"]');
   const tagRow = root.querySelector(".pt-tag-row");
   const message = root.querySelector(".pt-message");
+  const numberStatus = root.querySelector(".pt-number-status");
   const results = root.querySelector("ul");
   const form = root.querySelector(".pt-create");
   const field = (name) => form.elements.namedItem(name);
@@ -95,6 +102,23 @@ export function mount(root, api) {
   let notice = "";
   let formError = "";
   let frame = 0;
+  let numberBuffer = "";
+  let lastDigitAt;
+  let numberTimer = 0;
+
+  function clearNumberInput() {
+    win.clearTimeout(numberTimer);
+    numberTimer = 0;
+    numberBuffer = "";
+    lastDigitAt = undefined;
+    numberStatus.hidden = true;
+    numberStatus.textContent = "";
+  }
+
+  function showNumberStatus(key, values) {
+    numberStatus.textContent = t(key, values);
+    numberStatus.hidden = false;
+  }
 
   function positionMenu() {
     if (!open) return;
@@ -116,6 +140,7 @@ export function mount(root, api) {
   }
 
   function closeMenu() {
+    clearNumberInput();
     if (!open) return;
     renderTagChoices.close();
     open = false;
@@ -139,6 +164,29 @@ export function mount(root, api) {
     if (composer.start.nextElementSibling !== host) composer.start.after(host);
     host.setAttribute("data-pt-docked", "");
     positionMenu();
+  }
+
+  function openMenu() {
+    align();
+    if (!input || !host.hasAttribute("data-pt-docked")) return false;
+    if (open) {
+      search.focus({ preventScroll: true });
+      return true;
+    }
+    clearNumberInput();
+    open = true;
+    notice = "";
+    search.value = "";
+    activeTag = "";
+    trigger.setAttribute("aria-expanded", "true");
+    positionMenu();
+    render();
+    menu.showPopover();
+    // Scroll positions only apply once the popover is displayed.
+    tagRow.scrollLeft = 0;
+    results.scrollTop = 0;
+    if (win.matchMedia("(pointer: fine)").matches) search.focus({ preventScroll: true });
+    return true;
   }
 
   function schedule() {
@@ -215,11 +263,17 @@ export function mount(root, api) {
   }
 
   function render() {
-    trigger.title = t("label");
+    const shortcut = settings ? pickerShortcut(settings) : undefined;
+    const shortcutText = shortcut ? shortcutLabel(shortcut, /mac|iphone|ipad/i.test(win.navigator.userAgentData?.platform ?? win.navigator.platform ?? ""), language(api.locale)) : "";
+    trigger.title = shortcutText ? `${t("label")}（${shortcutText}）` : t("label");
+    if (shortcut) trigger.setAttribute("aria-keyshortcuts", shortcut);
+    else trigger.removeAttribute("aria-keyshortcuts");
     trigger.setAttribute("aria-label", t("label"));
     menu.setAttribute("aria-label", t("label"));
     search.placeholder = t("search");
     search.setAttribute("aria-label", t("search"));
+    search.title = t("numberHint");
+    search.setAttribute("aria-description", t("numberHint"));
     add.title = t("create");
     add.setAttribute("aria-label", t("create"));
     add.disabled = saving || sending;
@@ -237,6 +291,7 @@ export function mount(root, api) {
     if (!open || formOpen) return;
     renderTags();
     const templates = settings ? templateList(settings, api.locale, search.value, activeTag) : [];
+    const numbers = settings ? templateNumbers(settings, api.locale, orderedTemplates) : new Map();
     message.textContent = notice ? t(notice) : settings ? (templates.length ? "" : emptyMessage()) : t(settingsError ? "loadError" : "loading");
     results.replaceChildren();
     for (const template of templates) {
@@ -244,7 +299,13 @@ export function mount(root, api) {
       const item = doc.createElement("button");
       item.type = "button";
       item.className = "pt-result-title";
-      item.textContent = template.title;
+      const number = doc.createElement("span");
+      number.className = "pt-result-number";
+      number.textContent = numbers.get(template.id);
+      const title = doc.createElement("span");
+      title.className = "pt-result-name";
+      title.textContent = template.title;
+      item.replaceChildren(number, title);
       item.title = template.title;
       item.disabled = sending;
       item.addEventListener("click", () => useTemplate(template));
@@ -345,21 +406,10 @@ export function mount(root, api) {
   listen(trigger, "pointerdown", rememberCaret);
   listen(trigger, "click", () => {
     if (open) { closeMenu(); return; }
-    if (!input) return;
-    open = true;
-    notice = "";
-    search.value = "";
-    activeTag = "";
-    trigger.setAttribute("aria-expanded", "true");
-    positionMenu();
-    render();
-    menu.showPopover();
-    // Scroll positions only apply once the popover is displayed.
-    tagRow.scrollLeft = 0;
-    results.scrollTop = 0;
-    if (win.matchMedia("(pointer: fine)").matches) search.focus({ preventScroll: true });
+    openMenu();
   });
   listen(search, "input", () => {
+    clearNumberInput();
     notice = "";
     results.scrollTop = 0;
     render();
@@ -415,6 +465,42 @@ export function mount(root, api) {
       else first.focus();
     }
   });
+  // Number selection only applies inside the picker, never in its template editor.
+  // Capture digits before the search input can turn them into a search query.
+  listen(root, "keydown", (event) => {
+    if (!open || formOpen || sending || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (/^[0-9]$/.test(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const next = appendNumber(numberBuffer, event.key, win.performance.now(), lastDigitAt);
+      numberBuffer = next.buffer;
+      lastDigitAt = next.lastDigitAt;
+      win.clearTimeout(numberTimer);
+      numberTimer = win.setTimeout(clearNumberInput, numberMergeMs);
+      showNumberStatus("numberPending", { digits: numberBuffer });
+      return;
+    }
+    if (event.key !== "Enter" || !numberBuffer) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const selected = Number(numberBuffer);
+    clearNumberInput();
+    const numbers = templateNumbers(settings, api.locale, orderedTemplates);
+    const template = templateList(settings, api.locale, search.value, activeTag)
+      .find((item) => numbers.get(item.id) === selected);
+    if (!template) {
+      showNumberStatus("numberMissing", { number: selected });
+      return;
+    }
+    void sendFromPicker(template);
+  }, { capture: true });
+  listen(doc, "keydown", (event) => {
+    if (open || !settings || event.repeat || event.isComposing || !matchesShortcut(event, pickerShortcut(settings))) return;
+    rememberCaret();
+    if (!openMenu()) return;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true });
   listen(doc, "pointerdown", (event) => {
     if (!event.composedPath().includes(host)) closeMenu();
   }, { capture: true });

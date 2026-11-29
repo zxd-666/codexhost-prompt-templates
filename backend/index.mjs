@@ -1,4 +1,5 @@
 import { customTemplates, isPresetId, isTagKey, libraryTags, orderedTemplates, presetChanges, tagOrderKeys, templateKey, templateList, userTemplates } from "../shared/library.mjs";
+import { validPickerShortcut } from "../shared/shortcuts.mjs";
 
 function validTemplate(template) {
   return template && typeof template.id === "string" && (/^custom:[a-f0-9-]{32,36}$/.test(template.id) || isPresetId(template.id)) &&
@@ -77,6 +78,11 @@ export function activate(ctx) {
         case "presets": {
           if (typeof request.showPresets !== "boolean") throw new Error("Invalid template preference");
           await ctx.writeSettings({ ...settings, showPresets: request.showPresets });
+          return true;
+        }
+        case "shortcut": {
+          if (!validPickerShortcut(request.pickerShortcut)) throw new Error("Invalid shortcut");
+          await ctx.writeSettings({ ...settings, pickerShortcut: request.pickerShortcut });
           return true;
         }
         case "reorder": {
